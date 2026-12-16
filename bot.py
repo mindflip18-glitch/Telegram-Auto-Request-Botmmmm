@@ -136,7 +136,7 @@ async def clone_start(client: Client, msg: Message):
         
         wait_msg = await msg.reply_text("⏳ <i>Sending your files, please wait...</i>", parse_mode=enums.ParseMode.HTML)
         config = await settings_db.find_one({"bot_id": bot_id}) or {}
-        d_time = config.get("delete_time", 900)
+        d_time = config.get("delete_time", 14400)
         time_str = format_delete_time(d_time)
         warn_text = f"Files will be deleted in {time_str} to avoid copyright issues. Please forward and save them."
         
