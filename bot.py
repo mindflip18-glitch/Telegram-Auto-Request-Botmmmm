@@ -107,6 +107,19 @@ def extract_info(filename):
 # ==========================================
 # 🔹 CLONE BOT LOGIC (CLEAN & FAST) 🔹
 # ==========================================
+def format_delete_time(sec: int) -> str:
+    if sec >= 3600 and sec % 3600 == 0:
+        hrs = sec // 3600
+        return f"{hrs}hr." if hrs == 1 else f"{hrs}hrs."
+    elif sec >= 3600:
+        hrs = sec // 3600
+        mins = (sec % 3600) // 60
+        return f"{hrs}hr {mins}m."
+    elif sec >= 60:
+        mins = sec // 60
+        return f"{mins} min." if mins == 1 else f"{mins} mins."
+    return f"{sec} sec."
+
 async def clone_start(client: Client, msg: Message):
     user_id, bot_id = msg.from_user.id, client.me.id
     user_states.pop(f"{bot_id}_{user_id}", None)
@@ -123,29 +136,68 @@ async def clone_start(client: Client, msg: Message):
         
         wait_msg = await msg.reply_text("⏳ <i>Sending your files, please wait...</i>", parse_mode=enums.ParseMode.HTML)
         config = await settings_db.find_one({"bot_id": bot_id}) or {}
+        d_time = config.get("delete_time", 900)
+        time_str = format_delete_time(d_time)
+        warn_text = f"Files will be deleted in {time_str} to avoid copyright issues. Please forward and save them."
         
         sent_msgs = []
         for m_id in range(first_id, last_id + 1):
             try:
                 tg_msg = await client.get_messages(chat_id, m_id)
-                if tg_msg.empty: continue
-                if config.get("caption_on", True) and (tg_msg.document or tg_msg.video or tg_msg.audio):
+                if not tg_msg or tg_msg.empty: continue
+                is_media = bool(tg_msg.document or tg_msg.video or tg_msg.audio)
+                if config.get("caption_on", True) and is_media:
                     raw_fname = getattr(tg_msg.document or tg_msg.video or tg_msg.audio, 'file_name', None) or '🎬 Movie/Series File'
                     cap = f"<b><a href='{config.get('caption_link', 'https://t.me/KOREAN_DRAMA_GT')}'>{str(raw_fname).replace('<', '&lt;').replace('>', '&gt;').replace('&', '&amp;')}</a></b>\n\n<b>{config.get('watermark', '⚜️ Powered By : @GTKOREANDRAMA')}</b>"
                     sent = await client.copy_message(msg.chat.id, chat_id, m_id, caption=cap, parse_mode=enums.ParseMode.HTML)
-                else: sent = await client.copy_message(msg.chat.id, chat_id, m_id)
+                else:
+                    sent = await client.copy_message(msg.chat.id, chat_id, m_id)
                 sent_msgs.append(sent.id)
-                await asyncio.sleep(0.05) 
-            except FloodWait as e: await asyncio.sleep(e.value + 1)
-            except: pass
+
+                # Har file par reply warning (ye delete nahi hoga)
+                if not is_permanent and is_media:
+                    try:
+                        await client.send_message(
+                            msg.chat.id,
+                            warn_text,
+                            reply_to_message_id=sent.id
+                        )
+                    except FloodWait as e:
+                        await asyncio.sleep(e.value + 1)
+                        try:
+                            await client.send_message(
+                                msg.chat.id,
+                                warn_text,
+                                reply_to_message_id=sent.id
+                            )
+                        except:
+                            pass
+                    except:
+                        pass
+
+                await asyncio.sleep(0.3)
+            except FloodWait as e:
+                await asyncio.sleep(e.value + 1)
+            except:
+                pass
         
-        await wait_msg.delete()
+        try: await wait_msg.delete()
+        except: pass
+
+        # Timer ke baad sirf files delete hongi (100-100 ke chunks mein)
         if sent_msgs and not is_permanent:
-            d_time = config.get("delete_time", 900)
-            alert = await msg.reply_text(f"⚠️ <u><b>Important:</b></u>\n\n<i>All Messages will be deleted after <b>{d_time//60 if d_time>=60 else d_time} {'minutes' if d_time>=60 else 'seconds'}</b>. Save them!</i>", parse_mode=enums.ParseMode.HTML)
             await asyncio.sleep(d_time)
-            try: await client.delete_messages(msg.chat.id, sent_msgs + [alert.id])
-            except: pass
+            for i in range(0, len(sent_msgs), 100):
+                try:
+                    await client.delete_messages(msg.chat.id, sent_msgs[i:i+100])
+                except FloodWait as e:
+                    await asyncio.sleep(e.value + 1)
+                    try:
+                        await client.delete_messages(msg.chat.id, sent_msgs[i:i+100])
+                    except:
+                        pass
+                except:
+                    pass
 
 async def link_generator(client: Client, msg: Message):
     if not await check_admin(client, msg): return
